@@ -1220,6 +1220,27 @@ getPowerAttackInfo(character, derived, power): PowerAttackInfo | null   // null 
   instance is linked to a Superior Implement Training feat instance via
   `superiorImplementChoices` — without the feat the implement can't be used at all.
 
+**Damage on hit (`src/utils/powerDamage.ts`).** Each row also shows the damage roll
+("2d6+3") so the player doesn't have to look up their weapon's die before rolling.
+`parseHitDamage(hit, level)` reads the expression at the **start** of the primary Hit
+line only — 1,254 of the 1,261 damage-dealing Hit lines open with it; the 7 that bury
+it mid-sentence (Rage Strike, Summons to Doom, "Aftereffect:" lines…) get no roll
+rather than a guessed one. Level scaling written into the line ("Level 21: 2[W] +
+Strength modifier damage", PHB1's "Increase damage to 2[W] at 21st level") is applied
+— a dice-only override keeps the base modifiers. N[W] is multiplied against that
+row's weapon via `effectiveWeaponDamage` (so a rogue's shuriken uses d6), same-size
+dice are merged, and the flat part is: named ability mods + "half your level" + literal
+`+N` + the weapon's/implement's **damage** enhancement + `weaponFeatDamageBonus`
+(moved here from `CombatActionsPanel`, which now imports it) + `magicItemDamageBonus`.
+A `[W]` on a power with no Weapon keyword gets no roll. Secondary/tertiary hits,
+Miss and Effect damage stay prose. Some data entries are missing their PHB1 21st-level
+scaling text (e.g. `fighter-cleave`) — the card follows the data, so fix the data
+(verified against iws.mx) rather than special-casing the parser.
+
+`CombatActionsPanel` used to omit the weapon's own magic enhancement from basic
+attacks entirely (attack AND damage) while the power cards counted it. It now uses
+the same `magicWeaponEnhancement(item, 'attack' | 'damage')` from `powerAttack.ts`.
+
 **Wiring:** `PowerCard` takes `attackContext?: { character, derived }` and computes
 the breakdown itself in a `useMemo`. It is passed the pair rather than a precomputed
 value so each call site is one line and the five sheet panels cannot drift apart in
