@@ -97,3 +97,9 @@ export function parseRaceLanguages(raceLanguages: string[]): {
 
   return { automatic, hasBonusChoice };
 }
+
+/** Display name for a stored language entry, which may be a plain name ("Common")
+ *  or an id ("deep-speech") depending on how it was saved. */
+export function resolveLanguageName(entry: string): string {
+  return LANGUAGES.find((l) => l.id === entry || l.name.toLowerCase() === entry.toLowerCase())?.name ?? entry;
+}

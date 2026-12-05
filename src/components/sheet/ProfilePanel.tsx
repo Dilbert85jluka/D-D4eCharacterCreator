@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Character } from '../../types/character';
-import { LANGUAGES } from '../../data/languages';
+import { characterLanguages, pendingLanguageChoiceCount } from '../../utils/featChoices';
 import { RichTextDisplay } from '../ui/RichTextDisplay';
 import { characterRepository } from '../../db/characterRepository';
 import { useCharactersStore } from '../../store/useCharactersStore';
@@ -21,11 +21,6 @@ const APPEARANCE_FIELDS: { key: AppearanceField; label: string; placeholder: str
   { key: 'eyeColor',  label: 'Eye Color',  placeholder: 'e.g. Hazel' },
   { key: 'hairColor', label: 'Hair Color', placeholder: 'e.g. Auburn' },
 ];
-
-/** Resolve a language entry which may be a plain name ("Common") or an ID ("deep-speech"). */
-function resolveLanguageName(entry: string): string {
-  return LANGUAGES.find((l) => l.id === entry)?.name ?? entry;
-}
 
 /** Inline editable text field — saves on blur if changed. */
 function AppearanceInput({
@@ -74,6 +69,8 @@ function AppearanceInput({
 export function ProfilePanel({ character }: Props) {
   const readOnly = useReadOnly();
   const updateCharacter = useCharactersStore((s) => s.updateCharacter);
+  const languages = useMemo(() => characterLanguages(character), [character]);
+  const pendingLanguages = pendingLanguageChoiceCount(character);
 
   const updateField = async (key: AppearanceField, value: string) => {
     if (character[key] === value) return;
@@ -124,23 +121,32 @@ export function ProfilePanel({ character }: Props) {
         {/* Languages */}
         <div>
           <p className="text-xs font-bold text-stone-400 uppercase tracking-wide mb-2">Languages</p>
-          {(character.selectedLanguages ?? []).length > 0 ? (
+          {languages.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              {(character.selectedLanguages ?? []).map((lang) => {
-                const displayName = resolveLanguageName(lang);
-                return (
-                  <span
-                    key={lang}
-                    className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold
-                               bg-amber-100 text-amber-800 border border-amber-200"
-                  >
-                    {displayName}
-                  </span>
-                );
-              })}
+              {/* Feat-taught languages (Fey Bond, Linguist) are violet and name the feat. */}
+              {languages.map((lang) => (
+                <span
+                  key={lang.name}
+                  title={lang.source ? `From ${lang.source}` : undefined}
+                  className={[
+                    'inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold border',
+                    lang.source
+                      ? 'bg-violet-100 text-violet-800 border-violet-200'
+                      : 'bg-amber-100 text-amber-800 border-amber-200',
+                  ].join(' ')}
+                >
+                  {lang.name}
+                  {lang.source && <span className="font-normal text-violet-500">· {lang.source}</span>}
+                </span>
+              ))}
             </div>
           ) : (
             <p className="text-xs text-stone-400 italic">No languages recorded.</p>
+          )}
+          {pendingLanguages > 0 && (
+            <p className="text-xs text-amber-700 font-semibold mt-2">
+              ⚠ {pendingLanguages} Linguist language{pendingLanguages !== 1 ? 's' : ''} not chosen yet — pick them on the Feats tab.
+            </p>
           )}
         </div>
 

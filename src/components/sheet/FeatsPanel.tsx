@@ -20,6 +20,7 @@ import {
   CHOICE_KIND_LABELS,
   reindexFeatChoicesAfterRemoval,
   featChoicesMustBeDistinct,
+  isLanguageChoiceKind,
   type FeatChoiceKind,
 } from '../../utils/featChoices';
 
@@ -485,7 +486,7 @@ export function FeatsPanel({ character }: Props) {
                   <div className="mt-2 pt-2 border-t border-stone-200 space-y-2">
                     {choiceKinds.map((kind) => {
                       const value = getFeatChoice(character, feat.id, occurrence, kind) ?? '';
-                      const all = choiceOptions(kind, character);
+                      const all = choiceOptions(kind, character, { featId: feat.id, occurrence });
                       // "…choose a different X each time" — withhold what the other
                       // instances of this same feat already took.
                       const taken = featChoicesMustBeDistinct(feat.id)
@@ -514,7 +515,7 @@ export function FeatsPanel({ character }: Props) {
                             {CHOICE_KIND_LABELS[kind]}
                             {!value && (
                               <span className="ml-1 normal-case font-semibold">
-                                {'—'} not chosen, bonus not applied
+                                {'—'} {isLanguageChoiceKind(kind) ? 'not chosen yet' : 'not chosen, bonus not applied'}
                               </span>
                             )}
                           </label>
@@ -537,7 +538,8 @@ export function FeatsPanel({ character }: Props) {
                           )}
                           {orphaned && (
                             <p className="text-[11px] text-amber-700 font-semibold mt-1">
-                              ⚠ Previously set to “{value}”, which is no longer available — bonus not applied.
+                              ⚠ Previously set to “{value}”, which is no longer available
+                              {isLanguageChoiceKind(kind) ? '.' : ' — bonus not applied.'}
                             </p>
                           )}
                         </div>
