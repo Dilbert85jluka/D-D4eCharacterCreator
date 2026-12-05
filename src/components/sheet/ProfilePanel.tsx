@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Character } from '../../types/character';
-import { LANGUAGES } from '../../data/languages';
+import { resolveLanguageName } from '../../data/languages';
 import { RichTextDisplay } from '../ui/RichTextDisplay';
 import { characterRepository } from '../../db/characterRepository';
 import { useCharactersStore } from '../../store/useCharactersStore';
@@ -21,11 +21,6 @@ const APPEARANCE_FIELDS: { key: AppearanceField; label: string; placeholder: str
   { key: 'eyeColor',  label: 'Eye Color',  placeholder: 'e.g. Hazel' },
   { key: 'hairColor', label: 'Hair Color', placeholder: 'e.g. Auburn' },
 ];
-
-/** Resolve a language entry which may be a plain name ("Common") or an ID ("deep-speech"). */
-function resolveLanguageName(entry: string): string {
-  return LANGUAGES.find((l) => l.id === entry)?.name ?? entry;
-}
 
 /** Inline editable text field — saves on blur if changed. */
 function AppearanceInput({

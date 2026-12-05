@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useCampaignsStore } from '../store/useCampaignsStore';
 import { useCharactersStore } from '../store/useCharactersStore';
+import { PartyLanguagesPanel, type PartyLanguageMember } from '../components/sharing/PartyLanguagesPanel';
 import { useSessionsStore } from '../store/useSessionsStore';
 import { useEncountersStore } from '../store/useEncountersStore';
 import { useAppStore } from '../store/useAppStore';
@@ -1549,6 +1550,26 @@ export function CampaignManagementPage() {
                       ? activeCampaignSummaries.filter((s) => s.user_id !== user?.id)
                       : [];
                     const totalCount = campaignDraft.characterIds.length + playerLinkedSummaries.length;
+                    // Quick reference for the DM: who in the party speaks what. Same set of
+                    // characters as the list below. A player character's languages come
+                    // from its synced sheet (null until the player's sheet has synced).
+                    const languageMembers: PartyLanguageMember[] = [
+                      ...campaignDraft.characterIds.flatMap((id) => {
+                        const c = characters.find((ch) => ch.id === id);
+                        return c ? [{
+                          id: c.id,
+                          name: c.name || 'Unnamed',
+                          languages: c.selectedLanguages ?? [],
+                          hasLinguist: c.selectedFeatIds.includes('linguist'),
+                        }] : [];
+                      }),
+                      ...playerLinkedSummaries.map((sm) => ({
+                        id: sm.id,
+                        name: sm.name || 'Unnamed',
+                        languages: sm.character_data ? (sm.character_data.selectedLanguages ?? []) : null,
+                        hasLinguist: sm.character_data?.selectedFeatIds?.includes('linguist') ?? false,
+                      })),
+                    ];
                     return (
                   <SectionCard
                     title="Characters"
@@ -1644,6 +1665,7 @@ export function CampaignManagementPage() {
                         })}
                       </div>
                     )}
+                    {totalCount > 0 && <PartyLanguagesPanel members={languageMembers} />}
                   </SectionCard>
                     );
                   })()}
