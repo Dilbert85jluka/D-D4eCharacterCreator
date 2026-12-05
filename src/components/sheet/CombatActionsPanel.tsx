@@ -9,6 +9,8 @@ import {
   hasDamageDieUpgrade,
 } from '../../utils/classWeaponTalent';
 import { expertiseAttackBonus } from '../../utils/featChoices';
+import { weaponFeatDamageBonus } from '../../utils/powerDamage';
+import { magicWeaponEnhancement } from '../../utils/powerAttack';
 
 interface Props {
   character: Character;
@@ -24,39 +26,6 @@ function formatDamageTotal(damage: string, abilityMod: number, featBonus: number
   const total = abilityMod + featBonus;
   if (total === 0) return damage;
   return `${damage}${total > 0 ? '+' : ''}${total}`;
-}
-
-/** Compute feat-based damage bonus for a specific weapon based on character's selected feats. */
-function weaponFeatDamageBonus(weapon: WeaponData, character: Character): { bonus: number; source: string } {
-  const feats = character.selectedFeatIds;
-  const props = weapon.properties.map((p) => p.toLowerCase());
-  const nameLower = weapon.name.toLowerCase();
-  const level = character.level;
-  let bonus = 0;
-  let source = '';
-
-  // Dwarven Weapon Training: +2 damage with axes and hammers
-  if (feats.includes('dwarven-weapon-training') && (props.includes('axe') || props.includes('hammer'))) {
-    bonus += 2;
-    source = 'Dwarven Weapon Training';
-  }
-
-  // Eladrin Soldier: +2 damage with longswords and spears
-  if (feats.includes('eladrin-soldier') && (nameLower === 'longsword' || props.includes('spear'))) {
-    bonus += 2;
-    source = source ? `${source}, Eladrin Soldier` : 'Eladrin Soldier';
-  }
-
-  // Goliath Greatweapon Prowess: +2/+3/+4 damage with two-handed simple/military melee weapons
-  if (feats.includes('goliath-greatweapon-prowess') &&
-      props.includes('two-handed') &&
-      (weapon.category === 'Simple Melee' || weapon.category === 'Military Melee')) {
-    const gwpBonus = level >= 21 ? 4 : level >= 11 ? 3 : 2;
-    bonus += gwpBonus;
-    source = source ? `${source}, Goliath Greatweapon` : 'Goliath Greatweapon';
-  }
-
-  return { bonus, source };
 }
 
 export function CombatActionsPanel({ character, derived }: Props) {
@@ -110,8 +79,12 @@ export function CombatActionsPanel({ character, derived }: Props) {
           // A basic attack is a weapon power, so the Expertise feats apply here too.
           // Same resolver as the power cards, so the two can't disagree.
           const expertise = expertiseAttackBonus(character, { weapon });
+          // The weapon's OWN enhancement bonus. Previously left out here even though
+          // the power cards counted it, so a +2 longsword's basic attack read 2 low.
+          const enhAttack = magicWeaponEnhancement(item, 'attack');
+          const enhDamage = magicWeaponEnhancement(item, 'damage');
           const attackBonus =
-            abilityMod + halfLevel + profBonus + weaponTalentBonus + expertise.bonus + magicItemAttack;
+            abilityMod + halfLevel + profBonus + enhAttack + weaponTalentBonus + expertise.bonus + magicItemAttack;
           const isRanged = weapon.category.toLowerCase().includes('ranged');
           const featDmg = weaponFeatDamageBonus(weapon, character);
 
@@ -165,6 +138,7 @@ export function CombatActionsPanel({ character, derived }: Props) {
                     {formatModifier(abilityMod)} {isRanged ? 'DEX' : 'STR'}
                     {halfLevel > 0 ? ` +${halfLevel} lvl` : ''}
                     {proficient ? ` +${weapon.proficiencyBonus} prof` : ' (no prof)'}
+                    {enhAttack > 0 && <span className="text-amber-600"> +{enhAttack} enh</span>}
                     {weaponTalentBonus > 0 ? ` +${weaponTalentBonus} talent` : ''}
                     {expertise.bonus > 0 && (
                       <span className="text-amber-600" title={expertise.sources.join(', ')}>
@@ -178,11 +152,12 @@ export function CombatActionsPanel({ character, derived }: Props) {
                 <div className="text-center">
                   <div className="text-xs text-stone-400 font-medium">Damage</div>
                   <div className="text-base font-bold text-stone-800">
-                    {formatDamageTotal(damageDie, abilityMod, featDmg.bonus + magicItemDamage)}
+                    {formatDamageTotal(damageDie, abilityMod, featDmg.bonus + enhDamage + magicItemDamage)}
                   </div>
                   <div className="text-xs text-stone-400">
                     <span className={dieUpgraded ? 'text-amber-600 font-semibold' : undefined}>{damageDie}</span>
                     {' + '}{isRanged ? 'DEX' : 'STR'} {formatModifier(abilityMod)}
+                    {enhDamage > 0 && <span className="text-amber-600"> +{enhDamage} enh</span>}
                     {featDmg.bonus > 0 && <span className="text-amber-600"> +{featDmg.bonus} {featDmg.source}</span>}
                     {magicItemDamage > 0 && <span className="text-amber-600"> +{magicItemDamage} magic item</span>}
                   </div>

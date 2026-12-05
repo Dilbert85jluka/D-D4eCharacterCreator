@@ -1220,6 +1220,27 @@ getPowerAttackInfo(character, derived, power): PowerAttackInfo | null   // null 
   instance is linked to a Superior Implement Training feat instance via
   `superiorImplementChoices` — without the feat the implement can't be used at all.
 
+**Damage on hit (`src/utils/powerDamage.ts`).** Each row also shows the damage roll
+("2d6+3") so the player doesn't have to look up their weapon's die before rolling.
+`parseHitDamage(hit, level)` reads the expression at the **start** of the primary Hit
+line only — 1,254 of the 1,261 damage-dealing Hit lines open with it; the 7 that bury
+it mid-sentence (Rage Strike, Summons to Doom, "Aftereffect:" lines…) get no roll
+rather than a guessed one. Level scaling written into the line ("Level 21: 2[W] +
+Strength modifier damage", PHB1's "Increase damage to 2[W] at 21st level") is applied
+— a dice-only override keeps the base modifiers. N[W] is multiplied against that
+row's weapon via `effectiveWeaponDamage` (so a rogue's shuriken uses d6), same-size
+dice are merged, and the flat part is: named ability mods + "half your level" + literal
+`+N` + the weapon's/implement's **damage** enhancement + `weaponFeatDamageBonus`
+(moved here from `CombatActionsPanel`, which now imports it) + `magicItemDamageBonus`.
+A `[W]` on a power with no Weapon keyword gets no roll. Secondary/tertiary hits,
+Miss and Effect damage stay prose. Some data entries are missing their PHB1 21st-level
+scaling text (e.g. `fighter-cleave`) — the card follows the data, so fix the data
+(verified against iws.mx) rather than special-casing the parser.
+
+`CombatActionsPanel` used to omit the weapon's own magic enhancement from basic
+attacks entirely (attack AND damage) while the power cards counted it. It now uses
+the same `magicWeaponEnhancement(item, 'attack' | 'damage')` from `powerAttack.ts`.
+
 **Wiring:** `PowerCard` takes `attackContext?: { character, derived }` and computes
 the breakdown itself in a `useMemo`. It is passed the pair rather than a precomputed
 value so each call site is one line and the five sheet panels cannot drift apart in
@@ -2272,7 +2293,7 @@ No realtime changes were needed: `useRealtimeCampaign` already replaces the whol
 
 ---
 
-## RULE: a homebrew save must never fail silently
+## RULE: a homebrew save or delete must never fail silently
 
 All 13 homebrew editors end their `handleSave` with `onClose()` **after** their
 awaits. For a long time none of them had a `try/catch`, so any rejected write left
@@ -2287,7 +2308,33 @@ for every content type, while reads and deletes kept working.
 a new editor cannot reintroduce the silence. It also disables the button and shows
 "Saving…" while in flight, so a double-tap can't write twice.
 
-`describeSaveError()` translates the throw. **The error's `name` is authoritative
+**Delete had the identical bug**: `HomebrewWorkshopPage.handleDelete` awaited
+`deleteItem` with no catch and only cleared the confirm row afterwards. It now
+reports the reason inside the confirm row. The player who reported this could do
+*neither* — every write failed while the list stayed visible from memory.
+
+`describeStorageError(err, 'save' | 'delete')` in `src/lib/storageErrors.ts`
+translates the throw for both. Besides quota it recognises WebKit's
+"Connection to Indexed Database server lost" and Dexie's `DatabaseClosedError`:
+every iOS browser, Chrome included, is WebKit underneath, and WebKit can drop the
+IndexedDB connection after the app has been backgrounded — already-loaded data
+stays on screen while every write fails until the app is fully closed and reopened.
+That fits "can't save, can't delete, list still shows" better than quota does,
+since deletes usually still succeed under quota pressure.
+
+**What it actually was (resolved):** once the banner shipped, the player's iPad showed
+`UnknownError: Unable to open database file on disk` — WebKit's storage layer failing
+to open the IndexedDB file at all. Neither guess above. It was device-specific: the
+same account worked on her phone, which also proved the cloud backup was intact. After
+the update forced a reload, her character and homebrew lists came up **empty**, because
+`loadCharacters` falls into its catch and `mergeCloudCharacters` routes cloud data
+*through* the same broken database — empty screen, not lost data. Fix on the device:
+free storage and restart, or use a different browser (separate storage), or clear the
+browser's site data once another device confirms the cloud copy is complete.
+`describeStorageError` does not yet have a dedicated message for this error; it falls
+through to the generic "Could not save: …" text.
+
+The translator itself: **The error's `name` is authoritative
 when present; the message is only sniffed for an unnamed failure** — otherwise an
 unrelated error that happens to contain the word "quota" gets reported as a full
 disk (this was caught in testing). Dexie wraps the DOMException, so both `err.name`
@@ -2302,6 +2349,13 @@ it. The editors used to `addItem(…, data: { …, id: '' })` and then immediate
 whose `data.id` was `''`, invisible to every `find(x => x.id === …)` lookup in the
 app. `homebrewRepository.create()` stamps `data.id` before the single `db.homebrew.add()`;
 the 13 copies of the two-step dance are gone. Do not add it back.
+
+**Open hole — offline homebrew deletes resurrect.** `deleteItem` removes the Dexie
+row, then fires `deleteCloudHomebrew()` with an empty `.catch()`. If that cloud call
+fails (offline, transient error) the cloud row stays `deleted: false`, and the next
+startup pull's `mergeCloudHomebrew()` re-inserts it as "new from cloud". Homebrew has
+no tombstone, unlike sessions/encounters/NPCs. Fixing it means a local tombstone (or
+a pending-delete queue) that the pull respects — not yet done.
 
 ---
 

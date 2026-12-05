@@ -8,8 +8,16 @@ import { SUPERIOR_IMPLEMENTS } from '../data/equipment/superiorImplements';
 import { MAGIC_IMPLEMENTS } from '../data/equipment/magicImplements';
 import { getClassById } from '../data/classes';
 import { isProficientWithWeapon } from './proficiencies';
-import { weaponTalentAttackBonus } from './classWeaponTalent';
+import { weaponTalentAttackBonus, effectiveWeaponDamage } from './classWeaponTalent';
 import { expertiseAttackBonus, pendingChoiceFeatNames } from './featChoices';
+import {
+  parseHitDamage,
+  multiplyDice,
+  combineDice,
+  formatDamage,
+  weaponFeatDamageBonus,
+  type DamageExpression,
+} from './powerDamage';
 
 /**
  * The attack modifier a power actually rolls with, per equipped weapon/implement.
@@ -35,6 +43,13 @@ import { expertiseAttackBonus, pendingChoiceFeatNames } from './featChoices';
  *    made in the Feats tab; until then `pendingChoiceFeats` names them, so a missing
  *    1–3 is visible rather than silent. Expertise bonuses are feat bonuses and so do
  *    not stack with each other — the resolver returns the highest, not the sum.
+ *
+ * DAMAGE
+ *  Each row also carries the damage roll on a hit, read from the start of the Hit
+ *  line by `parseHitDamage` (see powerDamage.ts): N[W] is multiplied out against
+ *  THAT weapon's die, then the ability modifiers the Hit line names, the weapon's or
+ *  implement's damage enhancement, weapon-group feat bonuses and magic-item damage
+ *  are added. A Hit line that doesn't open with a damage expression gets no roll.
  */
 
 const ABILITY_LABELS: Record<Ability, string> = {
@@ -48,6 +63,16 @@ export interface AttackBonusPart {
   note?: string;
 }
 
+/** The damage roll a power deals on a hit with one particular weapon/implement. */
+export interface DamageRoll {
+  /** What to roll, e.g. "2d6+4". */
+  expression: string;
+  /** How the dice were arrived at, e.g. "2[W] = 2d6" — the step players skip. */
+  diceNote: string;
+  /** Flat modifiers added to the dice. */
+  parts: AttackBonusPart[];
+}
+
 export interface AttackBonusRow {
   /** Equipment instanceId/itemId, for React keys. */
   key: string;
@@ -57,6 +82,8 @@ export interface AttackBonusRow {
   parts: AttackBonusPart[];
   /** Set when the character can't legally attack with this tool. */
   warning?: string;
+  /** Damage on a hit, when the power's Hit line opens with a readable expression. */
+  damage?: DamageRoll;
 }
 
 export interface PowerAttackInfo {
@@ -73,6 +100,8 @@ export interface PowerAttackInfo {
   /** Expertise feats whose weapon group / implement type hasn't been chosen yet, so
    *  their bonus is missing from every row until the player picks one. */
   pendingChoiceFeats: string[];
+  /** True when at least one row carries a damage roll. */
+  hasDamage: boolean;
 }
 
 /** An unconditional power bonus written into the attack line, e.g. "Strength + 2 vs. AC".
@@ -82,19 +111,23 @@ function flatPowerBonus(attack: string | undefined): number {
   return m ? Number(m[1]) : 0;
 }
 
-function magicWeaponEnhancement(item: EquipmentItem): number {
+type EnhancedRoll = 'attack' | 'damage';
+
+/** A magic weapon's enhancement bonus to attack OR damage rolls (they're listed
+ *  separately in `enhancementType`, so each is checked on its own). */
+export function magicWeaponEnhancement(item: EquipmentItem, roll: EnhancedRoll = 'attack'): number {
   if (!item.magicWeaponId) return 0;
   const mw = MAGIC_WEAPONS.find((m) => m.id === item.magicWeaponId);
   if (!mw) return 0;
-  if (!resolveEnhancementTargets(mw).includes('attack')) return 0;
+  if (!resolveEnhancementTargets(mw).includes(roll)) return 0;
   return mw.tiers.find((t) => t.level === item.magicWeaponTier)?.enhancement ?? 0;
 }
 
-function magicImplementEnhancement(item: EquipmentItem): number {
+function magicImplementEnhancement(item: EquipmentItem, roll: EnhancedRoll = 'attack'): number {
   if (!item.magicImplementId) return 0;
   const mi = MAGIC_IMPLEMENTS.find((m) => m.id === item.magicImplementId);
   if (!mi) return 0;
-  if (!resolveEnhancementTargets(mi).includes('attack')) return 0;
+  if (!resolveEnhancementTargets(mi).includes(roll)) return 0;
   return mi.tiers.find((t) => t.level === item.magicImplementTier)?.enhancement ?? 0;
 }
 
@@ -109,6 +142,71 @@ interface RowContext {
   halfLevel: number;
   powerBonus: number;
   magicItemAttack: number;
+  /** Parsed from the Hit line; null when it doesn't open with a damage expression. */
+  damageExpr: DamageExpression | null;
+  abilityMods: Record<Ability, number>;
+  magicItemDamage: number;
+}
+
+/**
+ * The parts every damage roll shares: the ability modifiers and level the Hit line
+ * names, plus magic-item damage bonuses. The tool-specific bonuses (weapon/implement
+ * enhancement, weapon feats) are passed in as `extra`.
+ */
+function buildDamage(
+  ctx: RowContext,
+  dice: string[],
+  diceNote: string,
+  extra: AttackBonusPart[],
+): DamageRoll | undefined {
+  const expr = ctx.damageExpr;
+  if (!expr) return undefined;
+  const parts: AttackBonusPart[] = expr.abilities.map((a) => ({
+    label: ABILITY_LABELS[a],
+    value: ctx.abilityMods[a] ?? 0,
+  }));
+  if (expr.halfLevel && ctx.halfLevel) parts.push({ label: '½ lvl', value: ctx.halfLevel });
+  if (expr.flat) parts.push({ label: 'power', value: expr.flat });
+  parts.push(...extra.filter((p) => p.value !== 0));
+  if (ctx.magicItemDamage) parts.push({ label: 'item', value: ctx.magicItemDamage });
+
+  const combined = combineDice(dice);
+  const flat = parts.reduce((s, p) => s + p.value, 0);
+  return { expression: formatDamage(combined, flat), diceNote, parts };
+}
+
+/** Damage for a Weapon-keyword power with one specific weapon. N[W] means N times
+ *  that weapon's dice — a rogue's shuriken uses its upgraded die. */
+function weaponDamage(
+  character: Character,
+  ctx: RowContext,
+  item: EquipmentItem,
+  weapon: WeaponData,
+): DamageRoll | undefined {
+  const expr = ctx.damageExpr;
+  if (!expr) return undefined;
+  const dice = [...expr.dice];
+  let diceNote = combineDice(expr.dice);
+  if (expr.weaponDice > 0) {
+    const weaponDie = effectiveWeaponDamage(character, weapon);
+    const multiplied = multiplyDice(weaponDie, expr.weaponDice);
+    if (!multiplied) return undefined;
+    dice.unshift(multiplied);
+    diceNote = `${expr.weaponDice}[W] = ${multiplied}${expr.dice.length ? ` + ${combineDice(expr.dice)}` : ''}`;
+  }
+  const feat = weaponFeatDamageBonus(weapon, character);
+  return buildDamage(ctx, dice, diceNote, [
+    { label: 'enh', value: magicWeaponEnhancement(item, 'damage') },
+    { label: 'feat', value: feat.bonus, note: feat.source || undefined },
+  ]);
+}
+
+/** Damage for an Implement power (or one with no tool): fixed dice only. A "[W]"
+ *  on a non-weapon power has no weapon to read, so no roll is offered. */
+function fixedDiceDamage(ctx: RowContext, extra: AttackBonusPart[]): DamageRoll | undefined {
+  const expr = ctx.damageExpr;
+  if (!expr || expr.weaponDice > 0 || expr.dice.length === 0) return undefined;
+  return buildDamage(ctx, expr.dice, combineDice(expr.dice), extra);
 }
 
 /**
@@ -183,6 +281,7 @@ function weaponRows(character: Character, ctx: RowContext, reach: WeaponReach): 
       total: parts.reduce((s, p) => s + p.value, 0),
       parts,
       warning: proficient ? undefined : 'not proficient',
+      damage: weaponDamage(character, ctx, item, weapon),
     });
   }
 
@@ -233,6 +332,7 @@ function implementRows(character: Character, ctx: RowContext): AttackBonusRow[] 
       total: parts.reduce((s, p) => s + p.value, 0),
       parts,
       warning,
+      damage: fixedDiceDamage(ctx, [{ label: 'enh', value: magicImplementEnhancement(item, 'damage') }]),
     });
   }
 
@@ -265,6 +365,9 @@ export function getPowerAttackInfo(
     halfLevel,
     powerBonus,
     magicItemAttack: derived.magicItemAttackBonus,
+    damageExpr: parseHitDamage(power.hit, character.level),
+    abilityMods: derived.abilityModifiers,
+    magicItemDamage: derived.magicItemDamageBonus,
   };
 
   const reach = kind === 'weapon' ? weaponReachFor(power.range) : null;
@@ -296,6 +399,7 @@ export function getPowerAttackInfo(
       label: 'Attack bonus',
       total: parts.reduce((s, p) => s + p.value, 0),
       parts,
+      damage: fixedDiceDamage(ctx, []),
     }];
   }
 
@@ -311,5 +415,6 @@ export function getPowerAttackInfo(
     rows,
     emptyHint,
     pendingChoiceFeats,
+    hasDamage: rows.some((r) => !!r.damage),
   };
 }

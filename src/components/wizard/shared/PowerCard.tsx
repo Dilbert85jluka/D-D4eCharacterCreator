@@ -321,12 +321,13 @@ export function PowerCard({
 /** Header text — names exactly which equipped items got a row, so a filtered list
  *  reads as deliberate rather than as a missing weapon. */
 function breakdownHeader(info: PowerAttackInfo): string {
-  if (info.kind === 'implement') return 'Your attack modifier with each equipped implement';
-  if (info.kind === 'none') return 'Your attack modifier';
+  const what = info.hasDamage ? 'Your attack and damage' : 'Your attack modifier';
+  if (info.kind === 'implement') return `${what} with each equipped implement`;
+  if (info.kind === 'none') return what;
   switch (info.reach) {
-    case 'melee':  return 'Your attack modifier with each equipped melee weapon';
-    case 'ranged': return 'Your attack modifier with each equipped ranged or thrown weapon';
-    default:       return 'Your attack modifier with each equipped weapon';
+    case 'melee':  return `${what} with each equipped melee weapon`;
+    case 'ranged': return `${what} with each equipped ranged or thrown weapon`;
+    default:       return `${what} with each equipped weapon`;
   }
 }
 
@@ -367,6 +368,24 @@ function AttackBreakdown({ info }: { info: PowerAttackInfo }) {
                   </span>
                 ))}
               </div>
+              {/* Damage on a hit with THIS weapon — N[W] already multiplied out, so the
+                  player doesn't have to look the weapon up before rolling. */}
+              {row.damage && (
+                <>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span className="text-stone-500 flex-1 min-w-0">Damage on hit</span>
+                    <span className="font-bold text-emerald-800 tabular-nums">{row.damage.expression}</span>
+                  </div>
+                  <div className="text-[10px] text-stone-400">
+                    <span>{row.damage.diceNote}</span>
+                    {row.damage.parts.map((p, i) => (
+                      <span key={`${p.label}-${i}`} title={p.note}>
+                        {' · '}{formatModifier(p.value)} {p.label}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
               {row.warning && (
                 <p className="text-[10px] font-semibold text-amber-600">⚠ {row.warning}</p>
               )}
