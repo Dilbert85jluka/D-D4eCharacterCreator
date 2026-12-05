@@ -3979,6 +3979,7 @@ const OFFICIAL_FEATS: FeatData[] = [
     prerequisites: { trainedSkill: ['arcana'] },
     benefit: `You gain a +2 feat bonus to Bluff checks and Diplomacy checks. In addition, you can speak, read, and write Elven.`,
     bonuses: { skills: { bluff: 2, diplomacy: 2 } },
+    grantedLanguages: ['Elven'],
     special: 'Training in Arcana',
   },
   {

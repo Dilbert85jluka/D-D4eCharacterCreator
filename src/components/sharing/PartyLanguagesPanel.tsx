@@ -1,45 +1,52 @@
 import { useMemo } from 'react';
-import { LANGUAGES, resolveLanguageName } from '../../data/languages';
+import { LANGUAGES } from '../../data/languages';
+import type { KnownLanguage } from '../../utils/featChoices';
 
 export interface PartyLanguageMember {
   id: string;
   name: string;
   /** null when the character's languages aren't available (a player character whose
    *  full sheet hasn't synced to the campaign yet). */
-  languages: string[] | null;
-  /** Has the Linguist feat, whose three extra languages the app doesn't record. */
-  hasLinguist: boolean;
+  languages: KnownLanguage[] | null;
+  /** Linguist language picks the player hasn't made yet. */
+  pendingLanguageChoices: number;
+}
+
+interface Speaker {
+  name: string;
+  /** Feat that taught the language, when it wasn't racial (Fey Bond, Linguist). */
+  source?: string;
 }
 
 interface LanguageRow {
   name: string;
-  speakers: string[];
+  speakers: Speaker[];
 }
 
 /**
  * A DM's at-a-glance answer to "can anyone in the party read this?": every language
  * the campaign's PCs speak, who speaks it, and which PHB languages nobody does.
  *
- * Languages are stored either as a display name ("Common") or an id ("deep-speech")
- * depending on how the character was created, so both are folded to one key.
+ * Each member's list comes from `characterLanguages()`, so it already includes
+ * languages taught by feats (Fey Bond's Elven, Linguist picks) with names resolved.
  */
 export function PartyLanguagesPanel({ members }: { members: PartyLanguageMember[] }) {
-  const { rows, unknown, unrecorded, linguists, unspoken, known } = useMemo(() => {
+  const { rows, unknown, unrecorded, pending, unspoken, known } = useMemo(() => {
     const byKey = new Map<string, LanguageRow>();
     const unknown: string[] = [];     // sheet not synced to the campaign
     const unrecorded: string[] = [];  // sheet available, but no languages on it
-    const linguists: string[] = [];
+    const pending: string[] = [];     // Linguist picks still to make
     let known = 0;
 
     for (const m of members) {
-      if (m.hasLinguist) linguists.push(m.name);
+      if (m.pendingLanguageChoices > 0) pending.push(`${m.name} (${m.pendingLanguageChoices})`);
       if (!m.languages) { unknown.push(m.name); continue; }
       if (m.languages.length === 0) { unrecorded.push(m.name); continue; }
       known++;
-      for (const entry of new Set(m.languages.map(resolveLanguageName))) {
-        const key = entry.toLowerCase();
-        const row = byKey.get(key) ?? { name: entry, speakers: [] };
-        row.speakers.push(m.name);
+      for (const lang of m.languages) {
+        const key = lang.name.toLowerCase();
+        const row = byKey.get(key) ?? { name: lang.name, speakers: [] };
+        row.speakers.push({ name: m.name, source: lang.source });
         byKey.set(key, row);
       }
     }
@@ -51,7 +58,7 @@ export function PartyLanguagesPanel({ members }: { members: PartyLanguageMember[
       .filter((l) => !byKey.has(l.name.toLowerCase()))
       .map((l) => l.name)
       .sort((a, b) => a.localeCompare(b));
-    return { rows, unknown, unrecorded, linguists, unspoken, known };
+    return { rows, unknown, unrecorded, pending, unspoken, known };
   }, [members]);
 
   if (members.length === 0) return null;
@@ -83,10 +90,17 @@ export function PartyLanguagesPanel({ members }: { members: PartyLanguageMember[
                   <span className="flex flex-wrap gap-1">
                     {row.speakers.map((s) => (
                       <span
-                        key={s}
-                        className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 border border-amber-200"
+                        key={s.name}
+                        title={s.source ? `From ${s.source}` : undefined}
+                        className={[
+                          'px-2 py-0.5 rounded-full text-[11px] font-medium border',
+                          s.source
+                            ? 'bg-violet-100 text-violet-800 border-violet-200'
+                            : 'bg-amber-100 text-amber-800 border-amber-200',
+                        ].join(' ')}
                       >
-                        {s}
+                        {s.name}
+                        {s.source && <span className="font-normal text-violet-500"> · {s.source}</span>}
                       </span>
                     ))}
                   </span>
@@ -113,10 +127,10 @@ export function PartyLanguagesPanel({ members }: { members: PartyLanguageMember[
           No languages recorded on {unrecorded.join(', ')}'s sheet.
         </p>
       )}
-      {linguists.length > 0 && (
+      {pending.length > 0 && (
         <p className="px-3 py-2 border-t border-stone-200 text-[11px] text-amber-700">
-          {linguists.join(', ')} {linguists.length === 1 ? 'has' : 'have'} the Linguist feat — its
-          three extra languages aren't recorded in the app, so ask the player.
+          Linguist languages not chosen yet: {pending.join(', ')} — the player picks them on
+          their sheet's Feats tab.
         </p>
       )}
     </div>

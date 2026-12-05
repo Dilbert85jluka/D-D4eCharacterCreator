@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useCampaignsStore } from '../store/useCampaignsStore';
 import { useCharactersStore } from '../store/useCharactersStore';
 import { PartyLanguagesPanel, type PartyLanguageMember } from '../components/sharing/PartyLanguagesPanel';
+import { characterLanguages, pendingLanguageChoiceCount } from '../utils/featChoices';
 import { useSessionsStore } from '../store/useSessionsStore';
 import { useEncountersStore } from '../store/useEncountersStore';
 import { useAppStore } from '../store/useAppStore';
@@ -1559,15 +1560,15 @@ export function CampaignManagementPage() {
                         return c ? [{
                           id: c.id,
                           name: c.name || 'Unnamed',
-                          languages: c.selectedLanguages ?? [],
-                          hasLinguist: c.selectedFeatIds.includes('linguist'),
+                          languages: characterLanguages(c),
+                          pendingLanguageChoices: pendingLanguageChoiceCount(c),
                         }] : [];
                       }),
                       ...playerLinkedSummaries.map((sm) => ({
                         id: sm.id,
                         name: sm.name || 'Unnamed',
-                        languages: sm.character_data ? (sm.character_data.selectedLanguages ?? []) : null,
-                        hasLinguist: sm.character_data?.selectedFeatIds?.includes('linguist') ?? false,
+                        languages: sm.character_data ? characterLanguages(sm.character_data) : null,
+                        pendingLanguageChoices: sm.character_data ? pendingLanguageChoiceCount(sm.character_data) : 0,
                       })),
                     ];
                     return (

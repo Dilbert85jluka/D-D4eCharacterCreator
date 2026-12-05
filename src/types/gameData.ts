@@ -294,6 +294,9 @@ export interface FeatData {
   mcFixedProficiency?: string;
   /** Power IDs granted by this feat (e.g. deity Channel Divinity powers) */
   grantedPowerIds?: string[];
+  /** Languages the feat teaches outright, by display name ("Elven" for Fey Bond).
+   *  Feats that let you CHOOSE languages (Linguist) go through featChoices instead. */
+  grantedLanguages?: string[];
   /**
    * Powers a multiclass feat hands you from its secondary class.
    *

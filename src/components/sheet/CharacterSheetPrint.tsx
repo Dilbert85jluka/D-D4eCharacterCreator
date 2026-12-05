@@ -14,6 +14,7 @@ import { getAllSpellbookPowerIds, getAllSpellbookRitualIds } from '../../utils/s
 import { usesPowerPoints, getMaxPowerPoints } from '../../utils/psionics';
 import { PowerCard } from '../wizard/shared/PowerCard';
 import { RichTextDisplay, hasRichTextContent } from '../ui/RichTextDisplay';
+import { characterLanguages } from '../../utils/featChoices';
 
 /**
  * Paper version of the character sheet.
@@ -385,7 +386,7 @@ export function CharacterSheetPrint({ character }: Props) {
           <Field label="Eyes" value={character.eyeColor} />
           <Field label="Hair" value={character.hairColor} />
         </div>
-        <Field label="Languages" value={character.selectedLanguages.join(', ')} />
+        <Field label="Languages" value={characterLanguages(character).map((l) => l.name).join(', ')} />
         {hasRichTextContent(character.background) && (
           <>
             <h3 className="print-h3">Background</h3>

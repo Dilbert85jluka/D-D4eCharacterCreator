@@ -2,6 +2,7 @@ import type { Character } from '../types/character';
 import type { ImplementType, WeaponData } from '../types/gameData';
 import { getFeatById } from '../data/feats';
 import { getSkillById } from '../data/skills';
+import { CHOOSABLE_LANGUAGES, resolveLanguageName } from '../data/languages';
 
 /**
  * Feats whose benefit depends on a choice the player makes when taking them.
@@ -21,7 +22,21 @@ import { getSkillById } from '../data/skills';
  * names the totem / two-handed melee weapon outright, so they apply automatically.
  */
 
-export type FeatChoiceKind = 'weapon-group' | 'implement-type' | 'skill';
+export type FeatChoiceKind =
+  | 'weapon-group'
+  | 'implement-type'
+  | 'skill'
+  // Linguist: "Choose three languages." Three slots, one per language, so each is a
+  // plain single-value choice like the others.
+  | 'language-1'
+  | 'language-2'
+  | 'language-3';
+
+export const LANGUAGE_CHOICE_KINDS: FeatChoiceKind[] = ['language-1', 'language-2', 'language-3'];
+
+export function isLanguageChoiceKind(kind: FeatChoiceKind): boolean {
+  return LANGUAGE_CHOICE_KINDS.includes(kind);
+}
 
 /**
  * The PHB weapon groups.
@@ -47,12 +62,15 @@ const CHOICE_FEATS: Record<string, FeatChoiceKind[]> = {
   'implement-expertise': ['implement-type'],
   'versatile-expertise': ['weapon-group', 'implement-type'],
   'skill-focus': ['skill'],
+  // "Choose three languages … Each time you select this feat, choose three new
+  // languages." (PHB 200)
+  'linguist': ['language-1', 'language-2', 'language-3'],
 };
 
 /** Feats that may not pick the same thing twice — their text says "a different X
  *  each time", so an already-taken option is withheld from the other instances. */
 const DISTINCT_CHOICE_FEATS = new Set([
-  'weapon-expertise', 'implement-expertise', 'versatile-expertise', 'skill-focus',
+  'weapon-expertise', 'implement-expertise', 'versatile-expertise', 'skill-focus', 'linguist',
 ]);
 
 export function featChoicesMustBeDistinct(featId: string): boolean {
@@ -67,6 +85,9 @@ export const CHOICE_KIND_LABELS: Record<FeatChoiceKind, string> = {
   'weapon-group': 'Weapon group',
   'implement-type': 'Implement type',
   'skill': 'Trained skill',
+  'language-1': 'Language',
+  'language-2': 'Language',
+  'language-3': 'Language',
 };
 
 export interface ChoiceOption {
@@ -79,9 +100,27 @@ export interface ChoiceOption {
  * character: Skill Focus requires "a skill in which you have training", so offering
  * an untrained skill would let the player build an illegal feat.
  */
-export function choiceOptions(kind: FeatChoiceKind, character: Character): ChoiceOption[] {
+export function choiceOptions(
+  kind: FeatChoiceKind,
+  character: Character,
+  /** The slot being filled. Language options exclude every language the character
+   *  already knows from anywhere else — this keeps the slot's OWN pick in the list. */
+  slot?: { featId: string; occurrence: number },
+): ChoiceOption[] {
   if (kind === 'weapon-group') return WEAPON_GROUPS.map((g) => ({ value: g, label: g }));
   if (kind === 'implement-type') return IMPLEMENT_TYPES.map((t) => ({ value: t, label: t }));
+  if (isLanguageChoiceKind(kind)) {
+    const own = slot ? getFeatChoice(character, slot.featId, slot.occurrence, kind) : undefined;
+    const known = new Set(
+      characterLanguages(character)
+        .filter((l) => !(own && l.choiceKey === (slot && featChoiceKey(slot.featId, slot.occurrence, kind))))
+        .map((l) => l.name.toLowerCase()),
+    );
+    return CHOOSABLE_LANGUAGES
+      .filter((l) => l.name === own || !known.has(l.name.toLowerCase()))
+      .map((l) => ({ value: l.name, label: l.name }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }
   return character.trainedSkills
     .map((id) => ({ value: id, label: getSkillById(id)?.name ?? id }))
     .sort((a, b) => a.label.localeCompare(b.label));
@@ -293,4 +332,59 @@ export function pendingChoiceFeatNames(
     .filter((s) => !s.value && (!kinds || kinds.includes(s.kind)))
     .map((s) => s.featName);
   return Array.from(new Set(missing));
+}
+
+// ── Languages ────────────────────────────────────────────────────────────────
+
+export interface KnownLanguage {
+  /** Display name, e.g. "Elven". */
+  name: string;
+  /** Where it came from when it isn't the racial/creation list — a feat name. */
+  source?: string;
+  /** For a Linguist pick: the featChoices key it's stored under. */
+  choiceKey?: string;
+}
+
+/**
+ * Every language the character knows: the racial/creation list on the sheet, then
+ * languages from feats — fixed ones (Fey Bond → Elven) and Linguist picks.
+ *
+ * Deduplicated by name, first source wins, so a language the race already grants
+ * isn't listed twice. Written defensively because it also reads `character_data`
+ * synced from other players' devices, which may predate any of these fields.
+ */
+export function characterLanguages(character: Character): KnownLanguage[] {
+  const out: KnownLanguage[] = [];
+  const seen = new Set<string>();
+  const add = (lang: KnownLanguage) => {
+    const key = lang.name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(lang);
+  };
+
+  for (const entry of character.selectedLanguages ?? []) add({ name: resolveLanguageName(entry) });
+
+  const featIds = character.selectedFeatIds ?? [];
+  for (const featId of new Set(featIds)) {
+    const feat = getFeatById(featId);
+    for (const name of feat?.grantedLanguages ?? []) add({ name, source: feat?.name });
+  }
+
+  for (const slot of getFeatChoiceSlots({ ...character, selectedFeatIds: featIds })) {
+    if (!isLanguageChoiceKind(slot.kind) || !slot.value) continue;
+    add({
+      name: resolveLanguageName(slot.value),
+      source: slot.featName,
+      choiceKey: featChoiceKey(slot.featId, slot.occurrence, slot.kind),
+    });
+  }
+  return out;
+}
+
+/** Number of Linguist language picks still unmade. */
+export function pendingLanguageChoiceCount(character: Character): number {
+  const featIds = character.selectedFeatIds ?? [];
+  return getFeatChoiceSlots({ ...character, selectedFeatIds: featIds })
+    .filter((s) => isLanguageChoiceKind(s.kind) && !s.value).length;
 }
